@@ -43,6 +43,8 @@
   .btn:hover { color: #fff; border-color: #888; }
   .btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
   .btn-primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+  .btn:disabled { color: #888; border-color: #333; cursor: default; }
+  .btn:disabled:hover { border-color: #333; }
   :focus-visible { outline: 2px solid #60a5fa; outline-offset: 3px; }
   [hidden] { display: none !important; }
   #editor-panel {
@@ -88,11 +90,28 @@
     font-weight: 600;
     line-height: 1.65;
   }
+  #navigation {
+    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-top: 1px solid #333;
+    background: #141414;
+  }
+  #navigation-status { min-width: 90px; text-align: center; font-size: 14px; color: #aaa; }
+  .keyboard-hint { width: 100%; text-align: center; font-size: 13px; color: #aaa; }
   @media (max-width: 560px) {
     #topbar { padding: 8px 12px; gap: 8px; }
     #editor-panel { padding: 12px; }
     #prompt-panel { padding: 20px 16px 32px; }
     #script-display { font-size: min(32px, calc((100vw - 32px) / 12)); }
+    #navigation { padding: 8px; gap: 6px; }
+    #navigation .btn { padding: 8px 10px; }
+    #navigation-status { order: 1; width: 100%; }
+    .keyboard-hint { display: none; }
   }
 </style>
 </head>
@@ -112,6 +131,14 @@
 <main id="prompt-panel" aria-label="大字文稿" tabindex="0" hidden>
   <div id="script-display"></div>
 </main>
+<nav id="navigation" aria-label="手动翻行和翻页">
+  <button class="btn" type="button" id="btn-prev-page" onclick="moveReading(-1, true)" aria-keyshortcuts="PageUp" disabled>上一页</button>
+  <button class="btn" type="button" id="btn-prev-line" onclick="moveReading(-1)" aria-keyshortcuts="ArrowUp ArrowLeft" disabled>上一行</button>
+  <span id="navigation-status">先粘贴文稿</span>
+  <button class="btn" type="button" id="btn-next-line" onclick="moveReading(1)" aria-keyshortcuts="ArrowDown ArrowRight Space" disabled>下一行</button>
+  <button class="btn" type="button" id="btn-next-page" onclick="moveReading(1, true)" aria-keyshortcuts="PageDown" disabled>下一页</button>
+  <span class="keyboard-hint">↑↓ 翻行 · 空格下一行 · Page Up / Page Down 翻页</span>
+</nav>
 <script>
 const editorPanel = document.getElementById('editor-panel');
 const promptPanel = document.getElementById('prompt-panel');
@@ -120,6 +147,11 @@ const scriptDisplay = document.getElementById('script-display');
 const startButton = document.getElementById('btn-start');
 const editButton = document.getElementById('btn-edit');
 const cancelButton = document.getElementById('btn-cancel');
+const previousPageButton = document.getElementById('btn-prev-page');
+const previousLineButton = document.getElementById('btn-prev-line');
+const nextLineButton = document.getElementById('btn-next-line');
+const nextPageButton = document.getElementById('btn-next-page');
+const navigationStatus = document.getElementById('navigation-status');
 let readingPosition = 0;
 const characterSegmenter = typeof Intl.Segmenter === 'function'
   ? new Intl.Segmenter('zh', { granularity: 'grapheme' })
@@ -168,6 +200,7 @@ function showEditor() {
   startButton.hidden = false;
   editButton.hidden = true;
   cancelButton.hidden = !scriptDisplay.textContent;
+  updateNavigation();
 }
 
 function hideEditor() {
@@ -178,7 +211,43 @@ function hideEditor() {
   editButton.hidden = false;
   promptPanel.scrollTop = readingPosition;
   promptPanel.focus({ preventScroll: true });
+  updateNavigation();
 }
+
+function updateNavigation() {
+  const reading = !promptPanel.hidden;
+  const maximum = Math.max(0, promptPanel.scrollHeight - promptPanel.clientHeight);
+  previousLineButton.disabled = previousPageButton.disabled = !reading || promptPanel.scrollTop <= 1;
+  nextLineButton.disabled = nextPageButton.disabled = !reading || promptPanel.scrollTop >= maximum - 1;
+  if (!reading) {
+    navigationStatus.textContent = scriptDisplay.textContent ? '编辑文稿中' : '先粘贴文稿';
+    return;
+  }
+  navigationStatus.textContent = maximum <= 1 ? '已显示全文' : '阅读 ' + Math.round(promptPanel.scrollTop / maximum * 100) + '%';
+}
+
+function moveReading(direction, byPage = false) {
+  if (promptPanel.hidden) return;
+  const lineHeight = parseFloat(getComputedStyle(scriptDisplay).lineHeight);
+  const distance = byPage ? Math.max(lineHeight, promptPanel.clientHeight - lineHeight) : lineHeight;
+  promptPanel.scrollBy({
+    top: direction * distance,
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  });
+}
+
+const navigationKeys = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1, PageUp: -1, PageDown: 1, ' ': 1 };
+document.addEventListener('keydown', (event) => {
+  if (promptPanel.hidden || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (event.key === ' ' && event.target.closest('button')) return;
+  const direction = navigationKeys[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  moveReading(direction, event.key === 'PageUp' || event.key === 'PageDown');
+});
+promptPanel.addEventListener('scroll', updateNavigation, { passive: true });
+window.addEventListener('resize', updateNavigation);
 
 editorPanel.addEventListener('submit', (event) => {
   event.preventDefault();
