@@ -45,6 +45,7 @@
   .btn-primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
   .btn:disabled { color: #888; border-color: #333; cursor: default; }
   .btn:disabled:hover { border-color: #333; }
+  .btn-primary:disabled, .btn-primary:disabled:hover { background: #222; border-color: #444; color: #aaa; }
   :focus-visible { outline: 2px solid #60a5fa; outline-offset: 3px; }
   [hidden] { display: none !important; }
   #editor-panel {
@@ -103,6 +104,11 @@
   }
   #navigation-status { min-width: 90px; text-align: center; font-size: 14px; color: #aaa; }
   .keyboard-hint { width: 100%; text-align: center; font-size: 13px; color: #aaa; }
+  #auto-controls { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+  #auto-controls label { display: inline-flex; align-items: center; gap: 6px; color: #ccc; font-size: 14px; }
+  #auto-seconds { width: 72px; min-height: 44px; padding: 8px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; color: #fff; font: inherit; font-size: 16px; color-scheme: dark; }
+  #auto-seconds[aria-invalid="true"] { border-color: #f87171; }
+  #auto-status { color: #aaa; font-size: 13px; }
   @media (max-width: 560px) {
     #topbar { padding: 8px 12px; gap: 8px; }
     #editor-panel { padding: 12px; }
@@ -132,6 +138,11 @@
   <div id="script-display"></div>
 </main>
 <nav id="navigation" aria-label="手动翻行和翻页">
+  <div id="auto-controls">
+    <label for="auto-seconds">每 <input id="auto-seconds" type="number" min="0.5" max="3600" step="any" value="3" required aria-label="滚动间隔（秒）"> 秒滚动一行</label>
+    <button class="btn btn-primary" id="btn-auto-scroll" type="button" onclick="toggleAutoScroll()" aria-pressed="false" disabled>开始滚动</button>
+    <span id="auto-status" role="status">手动模式</span>
+  </div>
   <button class="btn" type="button" id="btn-prev-page" onclick="moveReading(-1, true)" aria-keyshortcuts="PageUp" disabled>上一页</button>
   <button class="btn" type="button" id="btn-prev-line" onclick="moveReading(-1)" aria-keyshortcuts="ArrowUp ArrowLeft" disabled>上一行</button>
   <span id="navigation-status">先粘贴文稿</span>
@@ -152,6 +163,11 @@ const previousLineButton = document.getElementById('btn-prev-line');
 const nextLineButton = document.getElementById('btn-next-line');
 const nextPageButton = document.getElementById('btn-next-page');
 const navigationStatus = document.getElementById('navigation-status');
+const autoSeconds = document.getElementById('auto-seconds');
+const autoScrollButton = document.getElementById('btn-auto-scroll');
+const autoStatus = document.getElementById('auto-status');
+let autoScrolling = false;
+let autoScrollTimer = null;
 let readingPosition = 0;
 const characterSegmenter = typeof Intl.Segmenter === 'function'
   ? new Intl.Segmenter('zh', { granularity: 'grapheme' })
@@ -194,6 +210,7 @@ function wrapSentence(sentence) {
 }
 
 function showEditor() {
+  stopAutoScroll();
   readingPosition = promptPanel.scrollTop;
   promptPanel.hidden = true;
   editorPanel.hidden = false;
@@ -219,6 +236,8 @@ function updateNavigation() {
   const maximum = Math.max(0, promptPanel.scrollHeight - promptPanel.clientHeight);
   previousLineButton.disabled = previousPageButton.disabled = !reading || promptPanel.scrollTop <= 1;
   nextLineButton.disabled = nextPageButton.disabled = !reading || promptPanel.scrollTop >= maximum - 1;
+  autoScrollButton.disabled = !reading || maximum <= 1 || promptPanel.scrollTop >= maximum - 1;
+  if (autoScrolling && autoScrollButton.disabled) stopAutoScroll('已到文稿末尾');
   if (!reading) {
     navigationStatus.textContent = scriptDisplay.textContent ? '编辑文稿中' : '先粘贴文稿';
     return;
@@ -234,7 +253,62 @@ function moveReading(direction, byPage = false) {
     top: direction * distance,
     behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
   });
+  scheduleAutoScroll();
 }
+
+function stopAutoScroll(message = '手动模式') {
+  clearTimeout(autoScrollTimer);
+  autoScrollTimer = null;
+  autoScrolling = false;
+  autoScrollButton.textContent = '开始滚动';
+  autoScrollButton.setAttribute('aria-pressed', 'false');
+  autoStatus.textContent = message;
+}
+
+function scheduleAutoScroll() {
+  clearTimeout(autoScrollTimer);
+  autoScrollTimer = null;
+  const valid = autoSeconds.validity.valid;
+  autoSeconds.setAttribute('aria-invalid', String(!valid));
+  if (!autoScrolling) return;
+  if (!valid) {
+    stopAutoScroll('请输入 0.5–3600 秒');
+    return;
+  }
+  autoScrollTimer = setTimeout(() => {
+    if (!autoScrolling) return;
+    const maximum = promptPanel.scrollHeight - promptPanel.clientHeight;
+    if (promptPanel.hidden || document.hidden || promptPanel.scrollTop >= maximum - 1) {
+      stopAutoScroll('已暂停');
+      return;
+    }
+    moveReading(1);
+  }, autoSeconds.valueAsNumber * 1000);
+}
+
+function toggleAutoScroll() {
+  if (autoScrolling) {
+    stopAutoScroll('已暂停');
+    return;
+  }
+  if (autoScrollButton.disabled || !autoSeconds.reportValidity()) return;
+  autoScrolling = true;
+  autoScrollButton.textContent = '暂停滚动';
+  autoScrollButton.setAttribute('aria-pressed', 'true');
+  autoStatus.textContent = '自动滚动中';
+  scheduleAutoScroll();
+}
+
+autoSeconds.addEventListener('input', scheduleAutoScroll);
+promptPanel.addEventListener('touchstart', () => {
+  if (autoScrolling) stopAutoScroll('已暂停，可手动拖动');
+}, { passive: true });
+promptPanel.addEventListener('wheel', () => {
+  if (autoScrolling) stopAutoScroll('已暂停，可手动滚动');
+}, { passive: true });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && autoScrolling) stopAutoScroll('已暂停');
+});
 
 const navigationKeys = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1, PageUp: -1, PageDown: 1, ' ': 1 };
 document.addEventListener('keydown', (event) => {
